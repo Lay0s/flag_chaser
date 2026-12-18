@@ -13,6 +13,7 @@ URL as an argument, or the script will ask for it.
 Python 3 standard library only — no pip install needed.
 """
 
+import http.client
 import json
 import socket
 import sys
@@ -49,7 +50,11 @@ def get_base_url(argv):
     if len(argv) > 1:
         base = argv[1]
     else:
-        base = input("API base URL (e.g. http://IP:PORT): ")
+        try:
+            base = input("API base URL (e.g. http://IP:PORT): ")
+        except EOFError:
+            print("Failed: no base URL provided.")
+            raise SystemExit(1)
     base = base.strip().rstrip("/")
     if not base.startswith(("http://", "https://")):
         print(f"Failed: '{base}' is not a valid base URL (expected http:// or https://).")
@@ -66,16 +71,20 @@ def post_json(base_url, path, payload=None, token=None, timeout=REQUEST_TIMEOUT)
     request = urllib.request.Request(base_url + path, data=data, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = response.read().decode("utf-8")
+            body = response.read()
     except urllib.error.HTTPError as err:
         # Error bodies are JSON like {"error": "..."} when the API rejects a step.
         try:
-            message = json.loads(err.read().decode("utf-8")).get("error", str(err.reason))
-        except (ValueError, UnicodeDecodeError):
+            error_data = json.loads(err.read().decode("utf-8"))
+            message = error_data.get("error", str(err.reason)) if isinstance(error_data, dict) else str(err.reason)
+        except ValueError:  # non-JSON body (UnicodeDecodeError is a ValueError)
             message = str(err.reason)
         raise ApiError(err.code, message) from err
     try:
-        return json.loads(body)
+        data = json.loads(body.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("response is not a JSON object")
+        return data
     except ValueError as err:
         raise ApiError(0, "API returned invalid JSON") from err
 
@@ -115,12 +124,12 @@ def solve(base_url, max_attempts=3):
             token = token_data["token"]
             secret = verify_token(base_url, token)
             return claim_flag(base_url, token, secret)
-        except (ApiError, TimeoutError, socket.timeout) as err:
+        except (ApiError, TimeoutError, socket.timeout, ConnectionError, http.client.HTTPException) as err:
             if isinstance(err, ApiError) and err.status not in RETRYABLE_STATUSES:
                 raise  # malformed request or unusable response: retrying won't help
             if attempt == max_attempts:
                 raise ApiError(0, f"no flag after {max_attempts} attempts (last error: {describe_error(err)})") from err
-            print(f"[!] Attempt {attempt} failed: {describe_error(err)} — trying a fresh token.")
+            print(f"[!] Attempt {attempt} failed: {describe_error(err)} - trying a fresh token.")
             time.sleep(0.5)
 
 
@@ -129,7 +138,7 @@ def main():
         base_url = get_base_url(sys.argv)
         flag = solve(base_url)
         print(f"\nFLAG: {flag}")
-    except (ApiError, urllib.error.URLError, TimeoutError, socket.timeout) as err:
+    except (ApiError, urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, http.client.HTTPException) as err:
         print(f"Failed: {describe_error(err)}")
         raise SystemExit(1)
     except KeyboardInterrupt:

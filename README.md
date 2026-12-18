@@ -15,7 +15,7 @@ immediately in the next one, so the whole chain has to run automatically.
 
 ## Run it
 
-Python 3 only, no dependencies to install (`requirements.txt` is intentionally empty).
+Python 3 only, no dependencies to install (`requirements.txt` is intentionally comment-only).
 
 ```bash
 python3 flag_chaser.py http://<API-IP>:<PORT>
